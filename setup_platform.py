@@ -129,7 +129,7 @@ def setup_orca(root, cfg, brief, role=None):
         if outcome["kind"] != "structured" or not outcome.get("sessionId"):
             raise RuntimeError("Orca has not exposed the requested Codex chat. Check its sign-in and retry.")
         session = outcome["sessionId"]
-    if role or cfg.get("specialistsTrial"):
+    if role or cfg.get("specialistsTrial") or cfg.get("production"):
         orca("chat", "rename", "--session", session, "--name", role or "Sugriva")
     return session
 
@@ -149,7 +149,7 @@ def setup_openbot(root, cfg, brief, role=None):
     except RuntimeError as error:
         raise RuntimeError("Start OpenBot, authorize a model, and enable Local scripts on one setup agent, then retry.") from error
     candidates = data["agents"] if isinstance(data, dict) else data
-    title = role or ("Sugriva · Sales Booking" if cfg.get("specialistsTrial") else "Toolah Booking")
+    title = role or ("Sugriva · Sales Booking" if cfg.get("specialistsTrial") or cfg.get("production") else "Toolah Booking")
     name = title + " " + cfg["installationId"]
     matches = [agent for agent in candidates if agent["name"] == name]
     if len(matches) > 1:
@@ -260,22 +260,55 @@ def setup_rakazo(root, cfg, brief, write):
     def rpc(endpoint, body):
         return api("/rpc/bots/" + endpoint, {"json": body})["json"]
 
-    title = "Sugriva · Sales Booking " if cfg.get("specialistsTrial") else "Toolah Booking "
-    name = title + cfg["installationId"]
-    bots = rpc("list", {})
-    if isinstance(bots, dict):
-        bots = bots["bots"]
-    existing = next((bot for bot in bots if bot["name"] == name), None)
-    if not existing:
-        existing = rpc("create", {"name": name, "title": "", "description": "Toolah sales booking fallback",
-                                  "instructions": brief, "notifyOnFinish": False})
-    return existing["id"]
+    title = "Sugriva · Sales Booking · Live " if cfg.get("production") else (
+        "Sugriva · Sales Booking " if cfg.get("specialistsTrial") else "Toolah Booking "
+    )
+    def ensure_bot(name, instructions):
+        result = rpc("list", {})
+        bots = result["bots"] if isinstance(result, dict) else result
+        matches = [bot for bot in bots if bot["name"] == name]
+        if len(matches) > 1:
+            raise RuntimeError(f"Rakazo has duplicate profiles named {name}.")
+        if matches:
+            return matches[0]["id"]
+        return rpc("create", {"name": name, "title": "", "description": "Toolah BBMS",
+                              "instructions": instructions, "notifyOnFinish": False})["id"]
+
+    booking = ensure_bot(title + cfg["installationId"], brief)
+    if cfg.get("production"):
+        ids = {"booking": booking}
+        for role, label, filename in (
+            ("delivery", "Guha · Delivery", "Guha.md"),
+            ("files", "File Processing", "File-Processing.md"),
+            ("nala", "Nala · Rules and Skills", "Nala.md"),
+            ("modifier", "Modifier", "Modifier.md"),
+        ):
+            ids[role] = ensure_bot(f"{label} · Live {cfg['installationId']}",
+                                   (Path(__file__).parent / filename).read_text(encoding="utf-8-sig").strip())
+        if len(set(ids.values())) != len(ids):
+            raise RuntimeError("Rakazo did not assign five distinct agent profiles.")
+        cfg["agents"] = ids
+    return booking
 
 
 def provision(platform, root, cfg, package, write):
     brief = (package / "Booking.md").read_text(encoding="utf-8").strip()
     if platform == "Rakazo":
         return setup_rakazo(root, cfg, brief, write)
-    if platform == "Orca":
-        return setup_orca(root, cfg, brief)
-    return setup_openbot(root, cfg, brief)
+    setup = setup_orca if platform == "Orca" else setup_openbot
+    booking = setup(root, cfg, brief)
+    if cfg.get("production"):
+        cfg["bookingAgent"] = booking
+        ids = {"booking": booking}
+        for role, label, filename in (
+            ("delivery", "Guha · Delivery", "Guha.md"),
+            ("files", "File Processing", "File-Processing.md"),
+            ("nala", "Nala · Rules and Skills", "Nala.md"),
+            ("modifier", "Modifier", "Modifier.md"),
+        ):
+            instructions = (package / filename).read_text(encoding="utf-8-sig").strip()
+            ids[role] = setup(root, cfg, instructions, role=label)
+        if len(set(ids.values())) != len(ids):
+            raise RuntimeError(f"{platform} did not assign five distinct profiles.")
+        cfg["agents"] = ids
+    return booking
