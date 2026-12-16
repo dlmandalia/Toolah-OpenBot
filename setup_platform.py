@@ -87,10 +87,11 @@ def desktop(platform, root):
     return cli
 
 
-def setup_orca(root, cfg, brief):
+def setup_orca(root, cfg, brief, role=None):
     cli = cfg.get("platformCli") or desktop("Orca", root)
     cfg["platformCli"] = str(cli)
-    workspace = root / "booking-workspace"
+    folder = role.split(" · ")[0].lower().replace(" ", "-") if role else "booking"
+    workspace = root / f"{folder}-workspace"
     workspace.mkdir(exist_ok=True)
     (workspace / "AGENTS.md").write_text(brief + "\n", encoding="utf-8")
     selector = "path:" + workspace.as_posix()
@@ -113,22 +114,27 @@ def setup_orca(root, cfg, brief):
     listings = orca("worktree", "list")["worktrees"]
     if not any(Path(x["path"]) == workspace for x in listings):
         orca("repo", "add", "--kind", "folder", "--path", workspace)
-    cfg["workspace"] = selector
+    if not role:
+        cfg["workspace"] = selector
     chats = orca("agent", "list", "--worktree", selector)["agents"]
     matching = [agent["orcaSessionId"] for agent in chats if agent.get("kind") == "chat"]
     if len(matching) > 1:
         raise RuntimeError("More than one Orca chat in the booking folder. Select one with --booking-agent.")
     if matching:
-        return matching[0]
-    launched = orca("agent", "launch", "--worktree", selector, "--agent", "codex", "--surface", "chat",
-                    "--prompt", "Reply TOOLAH_SETUP_OK only. Do not use tools or write files.")
-    outcome = launched["outcome"]
-    if outcome["kind"] != "structured" or not outcome.get("sessionId"):
-        raise RuntimeError("Orca has not exposed a Codex booking chat. Check its sign-in and retry.")
-    return outcome["sessionId"]
+        session = matching[0]
+    else:
+        launched = orca("agent", "launch", "--worktree", selector, "--agent", "codex", "--surface", "chat",
+                        "--prompt", "Reply TOOLAH_SETUP_OK only. Do not use tools or write files.")
+        outcome = launched["outcome"]
+        if outcome["kind"] != "structured" or not outcome.get("sessionId"):
+            raise RuntimeError("Orca has not exposed the requested Codex chat. Check its sign-in and retry.")
+        session = outcome["sessionId"]
+    if role or cfg.get("specialistsTrial"):
+        orca("chat", "rename", "--session", session, "--name", role or "Sugriva")
+    return session
 
 
-def setup_openbot(root, cfg, brief):
+def setup_openbot(root, cfg, brief, role=None):
     cli = cfg.get("platformCli") or desktop("OpenBot", root)
     cfg["platformCli"] = str(cli)
     if not shutil.which("node"):
@@ -143,19 +149,25 @@ def setup_openbot(root, cfg, brief):
     except RuntimeError as error:
         raise RuntimeError("Start OpenBot, authorize a model, and enable Local scripts on one setup agent, then retry.") from error
     candidates = data["agents"] if isinstance(data, dict) else data
-    name = "Toolah Booking " + cfg["installationId"]
-    match = next((agent for agent in candidates if agent["name"] == name), None)
+    title = role or ("Sugriva · Sales Booking" if cfg.get("specialistsTrial") else "Toolah Booking")
+    name = title + " " + cfg["installationId"]
+    matches = [agent for agent in candidates if agent["name"] == name]
+    if len(matches) > 1:
+        raise RuntimeError(f"More than one OpenBot profile matches {name}.")
+    match = matches[0] if matches else None
     if match:
         openbot("agent", "instructions", match["id"], "--set", "-", input=brief)
         return match["id"]
     if not candidates:
         raise RuntimeError("Enable Local scripts on one OpenBot setup agent, then retry.")
-    seed = os.environ.get("TOOLAH_OPENBOT_SEED")
+    seed = cfg.get("bookingAgent") if role else os.environ.get("TOOLAH_OPENBOT_SEED")
     if not seed and len(candidates) != 1:
         raise RuntimeError("Select an authorized OpenBot setup agent in TOOLAH_OPENBOT_SEED.")
+    request_id = ("toolah-" + hashlib.sha256(name.encode()).hexdigest()[:24]
+                  if role or cfg.get("specialistsTrial") else name.replace(" ", "-"))
     openbot("agent", "create", seed or candidates[0]["id"], name,
-                      "--description", "Toolah sales booking fallback", "--task", "-",
-                      "--id", name.replace(" ", "-"), input=brief)
+                      "--description", "Toolah specialist trial" if role else "Toolah sales booking fallback",
+                      "--task", "-", "--id", request_id, input=brief)
     # Creation can succeed while OpenBot keeps Local scripts off for the new agent.
     current = openbot("list")
     visible = current["agents"] if isinstance(current, dict) else current
@@ -248,7 +260,8 @@ def setup_rakazo(root, cfg, brief, write):
     def rpc(endpoint, body):
         return api("/rpc/bots/" + endpoint, {"json": body})["json"]
 
-    name = "Toolah Booking " + cfg["installationId"]
+    title = "Sugriva · Sales Booking " if cfg.get("specialistsTrial") else "Toolah Booking "
+    name = title + cfg["installationId"]
     bots = rpc("list", {})
     if isinstance(bots, dict):
         bots = bots["bots"]

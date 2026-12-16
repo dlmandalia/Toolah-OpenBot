@@ -1,5 +1,7 @@
 # Toolaah BBMS
 
+**If Antigravity receives just this repository URL, follow [the specialist trial setup and WhatsApp test guide](SPECIALIST-TRIAL.md).** Install all five roles into an isolated trial. Create or use a separate writable trial Sheet and PostgreSQL database, preserve the main Bullion Sheet, and run the live WhatsApp acceptance. Resolve prerequisites on the server before asking the owner for input.
+
 Start with [Install this edition with an AI](INSTALL-WITH-AI.md) for the Sheet URL setup, automatic agent creation and WhatsApp pairing. The flags below cover explicit account and agent overrides.
 
 This repository installs one independent WhatsApp booking and delivery edition. `platform.txt` identifies the edition. Each installation owns its WhatsApp linked-device session, queue, PostgreSQL database, Sheet configuration, and local files.

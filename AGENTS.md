@@ -1,5 +1,7 @@
 # AI installation instructions
 
+**If Antigravity receives just this repository URL, follow [the specialist trial setup and WhatsApp test guide](SPECIALIST-TRIAL.md).** Install all five roles into an isolated trial. Create or use a separate writable trial Sheet and PostgreSQL database, preserve the main Bullion Sheet, and run the live WhatsApp acceptance. Resolve prerequisites on the server before asking the owner for input.
+
 For a server install from this URL, follow [Install this edition with an AI](INSTALL-WITH-AI.md) before asking for provider IDs or credentials.
 
 Read [README.md](README.md) first. `platform.txt` selects this product. Work on the destination host. Use this repository only for that edition.
