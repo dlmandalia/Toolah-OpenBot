@@ -282,11 +282,14 @@ def setup_rakazo(root, cfg, brief, write):
             ("files", "File Processing", "File-Processing.md"),
             ("nala", "Nala · Rules and Skills", "Nala.md"),
             ("modifier", "Modifier", "Modifier.md"),
+            ("communications", "Communications Settings", "Communications.md"),
         ):
-            ids[role] = ensure_bot(f"{label} · Live {cfg['installationId']}",
-                                   (Path(__file__).parent / filename).read_text(encoding="utf-8-sig").strip())
+            instructions = (Path(__file__).parent / filename).read_text(encoding="utf-8-sig").strip()
+            if role == "communications":
+                instructions += "\n\nAssigned policy: " + str(root / "communications/policy.json")
+            ids[role] = ensure_bot(f"{label} · Live {cfg['installationId']}", instructions)
         if len(set(ids.values())) != len(ids):
-            raise RuntimeError("Rakazo did not assign five distinct agent profiles.")
+            raise RuntimeError("Rakazo did not assign six distinct agent profiles.")
         cfg["agents"] = ids
     return booking
 
@@ -305,10 +308,13 @@ def provision(platform, root, cfg, package, write):
             ("files", "File Processing", "File-Processing.md"),
             ("nala", "Nala · Rules and Skills", "Nala.md"),
             ("modifier", "Modifier", "Modifier.md"),
+            ("communications", "Communications Settings", "Communications.md"),
         ):
             instructions = (package / filename).read_text(encoding="utf-8-sig").strip()
+            if role == "communications":
+                instructions += "\n\nAssigned policy: " + str(root / "communications/policy.json")
             ids[role] = setup(root, cfg, instructions, role=label)
         if len(set(ids.values())) != len(ids):
-            raise RuntimeError(f"{platform} did not assign five distinct profiles.")
+            raise RuntimeError(f"{platform} did not assign six distinct profiles.")
         cfg["agents"] = ids
     return booking
