@@ -330,6 +330,20 @@ fn parse(party: &str, body: &str) -> R<Option<V>> {
         } else {
             decimal(&mut t, re!(r"\b(\d{5,6}(?:\.\d+)?)\s*(?:/|per\s+)kg\b"))
         };
+        if rate.is_none()
+            && !purchase && !gold && included
+            && re!(r"\bdirect\b").is_match(body)
+            && re!(r"\b(pakk[ai]|final|fix|fixed|book karo|haan)\b").is_match(body)
+            && clean(&t, &[
+                "ko", "ki", "ka", "se", "hi", "hain", "hai", "par", "aur", "ab", "silver", "gold",
+                "spot", "sale", "bechni", "purchase", "kharid", "direct", "price", "rate", "pakka",
+                "pakki", "final", "poora", "fixed", "fix", "premium", "haan", "wahi", "karo",
+            ])
+        {
+            let mut ask = question(party, "ki direct rate per kg kya hai?");
+            ask["_slot"] = json!("direct_rate");
+            return Ok(Some(ask));
+        }
         let Some(rate) = rate.filter(|n| (50000.0..=500000.0).contains(n)) else {
             return Ok(None);
         };
@@ -402,6 +416,11 @@ fn prepared_followup(party: &str, previous: &V, answer: &str) -> Option<String> 
     let draft = previous["_draft"].as_str()?;
     let slot = previous["_slot"].as_str()?;
     let mut answer = answer.trim().trim_end_matches(['.', '!']).to_string();
+    if slot == "direct_rate" {
+        return (previous["party"] == party
+            && re!(r"^\d{5,6}(?:\.\d+)?\s*(?:/|per\s+)kg$").is_match(&answer))
+            .then(|| format!("{draft} {answer}"));
+    }
     if slot == "gold_purity" {
         return (previous["party"] == party && matches!(answer.as_str(), "999" | "995"))
             .then(|| format!("{draft} {answer}"));
@@ -1023,6 +1042,43 @@ mod tests {
             params![p, id, event.to_string(), raw.to_string()],
         )
         .unwrap();
+    }
+    #[test]
+    fn missing_direct_rate_continues_the_same_booking() {
+        let (d, mut order) = db_event();
+        order["text"] = json!("Northstar ko silver 2 peti direct sale GST included final.");
+        insert(&d, "OpenBot", "m", &order, &V::Null);
+        let question = propose(&d, "OpenBot", "r", &order).unwrap().unwrap();
+        assert_eq!(question["action"], "ask");
+        assert_eq!(question["_slot"], "direct_rate");
+        verified(&d, "OpenBot", "r", &order, &question).unwrap();
+
+        let answer = json!({"id":"answer","sender":"s","chat":"group","text":"156240/kg","quoted":true,"quoted_id":"m"});
+        insert(&d, "OpenBot", "answer", &answer, &V::Null);
+        let booking = propose(&d, "OpenBot", "r", &answer).unwrap().unwrap();
+        assert_eq!(booking["action"], "book");
+        assert_eq!(booking["party"], "NORTHSTAR");
+        assert_eq!(booking["qty"], 2);
+        assert_eq!(booking["full_price"], 156240);
+        assert_eq!(booking["_resolves"], "m");
+        verified(&d, "OpenBot", "r", &answer, &booking).unwrap();
+
+        let (d, mut first) = db_event();
+        first["text"] = json!("Northstar ko silver 2 peti direct sale GST included final.");
+        insert(&d, "OpenBot", "m", &first, &V::Null);
+        let q1 = propose(&d, "OpenBot", "r", &first).unwrap().unwrap();
+        verified(&d, "OpenBot", "r", &first, &q1).unwrap();
+        let mut second = first.clone();
+        second["id"] = json!("second");
+        second["text"] = json!("Northstar ko silver 3 peti direct sale GST included final.");
+        insert(&d, "OpenBot", "second", &second, &V::Null);
+        let q2 = propose(&d, "OpenBot", "r", &second).unwrap().unwrap();
+        verified(&d, "OpenBot", "r", &second, &q2).unwrap();
+        let unquoted = json!({"id":"rate","sender":"s","chat":"group","text":"156240/kg"});
+        insert(&d, "OpenBot", "rate", &unquoted, &V::Null);
+        let ambiguous = propose(&d, "OpenBot", "r", &unquoted).unwrap().unwrap();
+        assert_eq!(ambiguous["action"], "ask");
+        assert!(s(&ambiguous["reply"]).contains("Kaunsi booking"));
     }
     #[test]
     fn premium_shorthand_resolves_only_the_quoted_draft() {
